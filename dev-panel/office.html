@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>バーチャルオフィス</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1b26; color: #f4ebd9; font-family: "Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", system-ui, sans-serif; overflow: hidden; }
+  #top { position: fixed; left: 0; right: 0; top: 0; padding: 8px 14px; background: #2a2738; border-bottom: 3px solid #120f19; display: flex; gap: 14px; align-items: baseline; z-index: 2; }
+  #top b { font-size: 16px; color: #f2b33d; }
+  #now { flex: 1; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #clock { font-size: 12px; color: #a9a3bd; }
+  #legend { position: fixed; left: 0; right: 0; bottom: 0; padding: 5px 14px; font-size: 12px; color: #a9a3bd; background: #2a2738; border-top: 3px solid #120f19; z-index: 2; }
+  #legend span { margin-right: 14px; }
+  canvas { position: fixed; left: 0; top: 0; image-rendering: pixelated; }
+  #tabs { display: flex; gap: 4px; }
+  #tabs button { white-space: nowrap; font: inherit; font-size: 12px; padding: 3px 10px; border: 2px solid #120f19; border-radius: 6px; background: #3a3448; color: #c9c3d6; cursor: pointer; }
+  #tabs button.on { background: #f2b33d; color: #1f1d2b; font-weight: bold; }
+  #text { position: fixed; left: 0; right: 0; top: 44px; bottom: 0; margin: 0; padding: 12px 14px; overflow: auto; display: none;
+          font: 13px/1.35 "SF Mono", Menlo, "M PLUS 1 Code", monospace; background: #15131c; color: #e6e1ef; white-space: pre; }
+  body.text #text { display: block; } body.text canvas, body.text #legend { display: none; }
+  #cpanel { position: fixed; right: 10px; top: 48px; z-index: 4; display: none; background: #2a2738; border: 3px solid #120f19; border-radius: 8px; padding: 10px 12px; font-size: 13px; width: 260px; }
+  #cpanel.open { display: block; } #cpanel .row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; } #cpanel b { width: 64px; color: #f2b33d; }
+  #cpanel select, #cpanel button { font: inherit; font-size: 12px; background: #3a3448; color: #f4ebd9; border: 2px solid #120f19; border-radius: 5px; padding: 3px 6px; cursor: pointer; }
+  #cpanel select { flex: 1; } #cpanel button.on { background: #f2b33d; color: #1f1d2b; font-weight: bold; } #cpanel .note { color: #a9a3bd; font-size: 11px; line-height: 1.5; }
+  #cpanel .note button { margin-top: 6px; display: block; }
+  #feed { position: fixed; right: 10px; bottom: 34px; width: 330px; z-index: 2; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+  #feed div { background: rgba(244,235,217,.95); color: #1f1d2b; border-radius: 8px; padding: 5px 9px; font-size: 12px; box-shadow: 0 2px 0 #120f19; transition: opacity .8s; }
+  #feed div b { margin-right: 4px; } body.text #feed { display: none; }
+  #tip { position: fixed; pointer-events: none; background: #f4ebd9; color: #1f1d2b; padding: 6px 9px; border-radius: 6px; font-size: 12px; display: none; z-index: 3; max-width: 320px; box-shadow: 0 2px 0 #120f19; }
+</style>
+</head>
+<body>
+<div id="top"><b>🏢 <span id="name">オフィス</span></b><div id="now"></div><div id="clock"></div><div id="tabs"><button id="t-office">オフィス</button><button id="t-text">元の表示</button><button id="t-chars">🎭 キャラ</button><button id="t-sfx" title="効果音">🔇</button><button id="t-voice" title="読み上げ">🤐</button><button id="t-ask" title="親に今の状況を聞く">📣</button></div></div>
+<div id="feed"></div>
+<div id="cpanel">
+  <div class="row"><b>見た目</b><button data-view="dot">ドット</button><button data-view="3d">3D</button></div>
+  <div class="row"><b>親</b><select id="sel-boss"></select></div>
+  <div class="row"><b>ほかの人</b><select id="sel-others"></select></div>
+  <div class="note">キャラを右クリック（または Shift+クリック）すると、その人だけ次のキャラに替わります（名前で覚える）。クリックは話しかける。<br>自分の画像は <code>~/.claude/skills/dev-panel/chars/</code> に PNG・GIF・WebP を置くと 🖼 で並びます（背景は透明がおすすめ・開き直しで反映）。<button id="clr-per">個別の指定を消す</button><br>画像の出どころ: Gopher © Renee French (CC BY 4.0)・Ferris © Karen Rustad Tölva (CC0)・Tux © Larry Ewing（The GIMP で作成）・Duke © Sun Microsystems (BSD)。詳しくは chars/CREDITS.md</div>
+</div>
+<pre id="text">読み込み中…</pre>
+<canvas id="c"></canvas>
+<div id="tip"></div>
+<div id="legend">
+  <span style="color:#b78cff">■ opus</span><span style="color:#6fb6ff">■ sonnet</span><span style="color:#7fdc8a">■ haiku</span><span style="color:#f2b33d">■ fable</span>
+  <span>カタカタ = 動いている（90 秒以内）</span><span>きょろきょろ = 待ち</span><span>Zzz = 10 分止まっている</span><span>🍙 = 使用量の上限で休み</span><span>キャラに触れると詳しく・クリックで話しかける・右クリックで着替え</span>
+</div>
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const tip = document.getElementById('tip');
+let W = 0, H = 0, S = 3;                       // S: 1 ドットの大きさ
+const TOP = 44, BOTTOM = 28;
+let data = { rooms: [], people: [] };
+const actors = new Map();                      // id → {x, y, tx, ty, p, leaving}
+let rects = [];                                // ホバー用
+const DOOR = () => ({ x: 24, y: H - BOTTOM - 40 });
+const CAFE = () => ({ x: W - 100, y: H - BOTTOM - 40 });
+
+function resize() {
+  W = innerWidth; H = innerHeight;
+  cv.width = W; cv.height = H; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  S = W < 520 ? 3 : 4;
+}
+addEventListener('resize', () => { resize(); layout(); });
+
+function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+const MODEL_COL = m => /opus/.test(m) ? '#b78cff' : /sonnet/.test(m) ? '#6fb6ff' : /haiku/.test(m) ? '#7fdc8a' : /fable/.test(m) ? '#f2b33d' : '#c9c3d6';
+const HAIR = ['#2b2230', '#5a3825', '#c9772f', '#e8d6a0', '#8a8a96', '#d2565b', '#3b4f8f', '#f2a5b5'];
+const SKIN = ['#f5d2b3', '#e7b48f', '#c98d63', '#8e5b3c'];
+
+const GALLERY = /gallery/.test(location.search);
+async function poll() {
+  if (GALLERY) {  // 見本: 全キャラを 1 人ずつ並べる（?gallery）
+    const moods = ['work', 'wait', 'sleep', 'work', 'limit', 'work', 'work', 'wait', 'work'];
+    data = { name: '見本', now: 'キャラの見本（?gallery）', rooms: [{ id: 'g', kind: 'session', title: 'キャラの見本', sub: '', goal: '' }],
+      people: CHARS.map((c, i) => ({ id: 'g' + i, role: i ? 'sub' : 'boss', label: c.name, model: ['opus', 'sonnet', 'haiku', 'fable'][i % 4], effort: '', idle: 5,
+        mood: moods[i % moods.length], room: 'g', say: 'コマンド中', tool: 'Bash', detail: '' })) };
+    data.people.forEach((p, i) => { if (!CFG.per[p.label]) CFG.per[p.label] = CHARS[i].id; });
+    document.getElementById('now').textContent = data.now; layout(); return;
+  }
+  try {
+    const r = await fetch('/state.json', { cache: 'no-store' });
+    data = await r.json();
+    document.getElementById('name').textContent = data.name || 'オフィス';
+    document.getElementById('now').textContent = data.now ? `いま: ${data.now}` + (data.now_at ? `（${data.now_at}）` : '') : 'いま: —';
+    document.getElementById('clock').textContent = data.time || '';
+    layout(); events();
+  } catch (e) { document.getElementById('now').textContent = 'つながらない（panel.py office が止まった？）'; }
+}
+
+// 部屋（セッション）ごとに、上に親の席・その下に workflow の島を並べる
+let islands = [];
+function layout() {
+  islands = [];
+  const sessions = data.rooms.filter(r => r.kind === 'session');
+  const flows = data.rooms.filter(r => r.kind === 'workflow');
+  const colW = 120, rowH = 128;
+  let y = TOP + 24;
+  const spots = {};
+  for (const s of sessions) {
+    const mine = data.people.filter(p => p.room === s.id);
+    const wf = flows.filter(f => f.parent === s.id);
+    // 親とサブエージェントの島
+    const per = Math.max(1, Math.min(mine.length, Math.floor((W - 100) / colW)));
+    const isl = { room: s, x: 30, y, w: Math.max(260, per * colW + 40), h: Math.ceil(mine.length / per) * rowH + 40 };
+    islands.push(isl);
+    mine.forEach((p, i) => spots[p.id] = { x: isl.x + 60 + (i % per) * colW, y: isl.y + 84 + Math.floor(i / per) * rowH });
+    let x = isl.x + isl.w + 30, rowTop = y, rowBottom = y + isl.h;
+    for (const f of wf) {
+      const ppl = data.people.filter(p => p.room === f.id);
+      const w = Math.max(230, Math.min(4, Math.max(1, ppl.length)) * colW + 40);
+      const rows = Math.max(1, Math.ceil(ppl.length / 4));
+      const h = rows * rowH + 40;
+      if (x + w > W - 20) { x = 30; rowTop = rowBottom + 26; }
+      const fi = { room: f, x, y: rowTop, w, h };
+      islands.push(fi);
+      ppl.forEach((p, i) => spots[p.id] = { x: fi.x + 60 + (i % 4) * colW, y: fi.y + 92 + Math.floor(i / 4) * rowH });
+      rowBottom = Math.max(rowBottom, rowTop + h);
+      x += w + 26;
+    }
+    y = rowBottom + 34;
+  }
+  const seen = new Set();
+  for (const p of data.people) {
+    seen.add(p.id);
+    const sp = spots[p.id] || { x: 100, y: 100 };
+    let a = actors.get(p.id);
+    if (!a) { const d = DOOR(); a = { x: d.x, y: d.y, tx: d.x, ty: d.y }; actors.set(p.id, a); }
+    Object.assign(a, { home: sp, p, leaving: false });
+  }
+  for (const [id, a] of actors) if (!seen.has(id) && !a.leaving) { Object.assign(a, { home: DOOR(), leaving: true, errand: null }); }
+}
+
+// ---- 描く ----
+function px(x, y, w, h, col) { g.fillStyle = col; g.fillRect(Math.round(x), Math.round(y), w, h); }
+function floor() {
+  g.fillStyle = '#3a3448'; g.fillRect(0, 0, W, H);
+  const t = 32;
+  for (let y = TOP; y < H; y += t) for (let x = 0; x < W; x += t) if (((x / t) + (y / t)) % 2 < 1) px(x, y, t, t, '#3f394e');
+  // 窓
+  for (let x = 140; x < W - 80; x += 220) { px(x, TOP + 2, 120, 14, '#6d8fb8'); px(x + 58, TOP + 2, 4, 14, '#2a2738'); }
+  // 扉
+  const d = DOOR(); px(d.x - 14, d.y - 34, 30, 48, '#7a4f33'); px(d.x + 10, d.y - 12, 3, 3, '#f2b33d');
+  // コーヒーメーカー
+  const cf = CAFE(); px(cf.x - 12, cf.y - 30, 24, 30, '#5b5470'); px(cf.x - 10, cf.y - 28, 20, 8, '#2e3546'); px(cf.x - 4, cf.y - 12, 8, 7, '#f4ebd9'); px(cf.x - 14, cf.y, 28, 4, '#2a2738');
+  // 観葉植物
+  px(W - 50, H - BOTTOM - 46, 18, 16, '#8a5a3a'); px(W - 56, H - BOTTOM - 70, 30, 26, '#4f9a5a'); px(W - 50, H - BOTTOM - 82, 18, 14, '#64b56f');
+}
+function island(isl, t) {
+  const r = isl.room;
+  px(isl.x - 6, isl.y - 6, isl.w + 12, isl.h + 12, r.kind === 'session' ? '#4a4360' : '#463f58');
+  // 札
+  const title = r.kind === 'session' ? `🪑 ${r.title}（${r.sub}）${r.ultra ? ' ⚡ultracode' : ''}` : `📋 ${r.title}`;
+  g.font = '12px sans-serif'; g.fillStyle = '#f4ebd9';
+  g.fillText(clip(title, isl.w - 10), isl.x + 4, isl.y + 12);
+  if (r.kind === 'workflow') {
+    // ホワイトボード: 段の進み
+    const bw = isl.w - 8, by = isl.y + 18;
+    px(isl.x + 4, by, bw, 8, '#e9e6f0');
+    px(isl.x + 4, by, Math.round(bw * r.frac), 8, r.status === 'stuck' ? '#e5432f' : r.status === 'done' ? '#7fdc8a' : '#f2b33d');
+    g.font = '10px sans-serif'; g.fillStyle = '#c9c3d6';
+    const ph = r.phases.map(p => (r.done.includes(p) && !r.run.includes(p) ? '✓' : r.run.includes(p) ? '▶' : '・') + p).join('  ');
+    g.fillText(clip(ph, bw), isl.x + 4, by + 20);
+    if (r.status !== 'run') {
+      g.save(); g.translate(isl.x + isl.w - 46, isl.y + isl.h - 30); g.rotate(-0.2);
+      g.strokeStyle = r.status === 'done' ? '#7fdc8a' : '#e5432f'; g.lineWidth = 3; g.strokeRect(-26, -12, 64, 26);
+      g.fillStyle = g.strokeStyle; g.font = 'bold 13px sans-serif'; g.fillText(r.status === 'done' ? '完了' : '止まった', -18, 6); g.restore();
+    }
+  } else if (r.goal) {
+    g.font = '10px sans-serif'; g.fillStyle = '#c9c3d6'; g.fillText(clip('🎯 ' + r.goal.replace(/\n/g, ' '), isl.w - 8), isl.x + 4, isl.y + 28);
+  }
+}
+function desk(x, y, on, t) {
+  px(x - 40, y + 6, 80, 10, '#9a6b45'); px(x - 40, y + 16, 80, 4, '#6e4a2f'); px(x - 36, y + 20, 5, 16, '#6e4a2f'); px(x + 31, y + 20, 5, 16, '#6e4a2f');
+  px(x + 14, y - 16, 26, 20, '#1f1d2b');
+  px(x + 16, y - 14, 22, 15, on ? (Math.floor(t / 300) % 2 ? '#7fd3e8' : '#69c0d8') : '#2e3546');
+  if (on) for (let i = 0; i < 3; i++) px(x + 18, y - 11 + i * 4, 6 + ((Math.floor(t / 200) + i * 5) % 12), 2, '#1f1d2b');
+  px(x + 25, y + 4, 4, 3, '#1f1d2b'); px(x - 16, y + 3, 20, 4, '#e9e6f0');
+}
+// ---- キャラ（すべてオリジナル。箱の組み合わせで作り、ドットは正面の投影・3D は回して陰を付ける） ----
+const CHARS = [
+  { id: 'staff', name: '社員' }, { id: 'yoru', name: 'ヨル（黒猫）' }, { id: 'piri', name: 'ピリ（電気ひよこ）' },
+  { id: 'mochi', name: 'モチ（いちご大福）' }, { id: 'bolt', name: 'ボルト（ブリキのロボ）' }, { id: 'shino', name: 'シノ（狸）' },
+  { id: 'obake', name: 'おばけ' }, { id: 'pen', name: 'ペン（ペンギン）' }, { id: 'kero', name: 'ケロ（カエル）' },
+];
+const INK = '#1f1d2b';
+let CFG = Object.assign({ view: 'dot', boss: 'yoru', others: 'auto', per: {} }, JSON.parse(localStorage.getItem('officeChars') || '{}'));
+const IMGS = {};
+fetch('/chars/list.json').then(r => r.json()).then(files => {
+  for (const f of files) {
+    const id = 'img:' + f, im = new Image(); im.src = '/chars/' + encodeURIComponent(f); IMGS[id] = im;
+    CHARS.push({ id, name: '🖼 ' + f.replace(/\.[^.]+$/, '') });
+  }
+  fill(sb, false); fill(so, true); syncCfg();
+}).catch(() => {});
+function saveCfg() { localStorage.setItem('officeChars', JSON.stringify(CFG)); }
+function charOf(p) {
+  if (CFG.per[p.label]) return CFG.per[p.label];
+  if (p.role === 'boss') return CFG.boss;
+  if (CFG.others !== 'auto') return CFG.others;
+  return CHARS[hash(p.label || p.id) % CHARS.length].id;
+}
+// 箱: [x, y, z, 幅, 高さ, 奥行き, 色, 印]  x 右・y 上（座面 0）・z 手前。印 h=頭 e=目 aL/aR=腕 l=脚
+function build(id, st) {
+  const B = [], b = (x, y, z, w, h, d, c, tag = '') => B.push([x, y, z, w, h, d, c, tag]);
+  const eyes = (y, z, col = INK, gap = 1.5, sz = 1) => {
+    if (st.sleepy) { b(-gap - 1.6 + 0.8, y, z, 1.6, 0.35, 0.3, col, 'e'); b(gap - 0.8, y, z, 1.6, 0.35, 0.3, col, 'e'); }
+    else { b(-gap - sz / 2, y, z, sz, sz * 1.1, 0.3, col, 'e'); b(gap - sz / 2, y, z, sz, sz * 1.1, 0.3, col, 'e'); }
+  };
+  const legs = (col) => { if (st.walk) { b(-2, -3, -1, 1.2, 3, 2, col, 'lL'); b(0.8, -3, -1, 1.2, 3, 2, col, 'lR'); } };
+  const arms = (col, w = 1) => { b(-3 - w, 1, -1, w, 4, 2, col, 'aL'); b(3, 1, -1, w, 4, 2, col, 'aR'); };
+  const A = st.accent;
+  switch (id) {
+    case 'yoru': { const k = '#2a2633';
+      legs(k); b(-3, 0, -2, 6, 6, 4, k); arms(k); b(-3.1, 5.2, -2.1, 6.2, 0.9, 4.2, A);
+      b(3, 0, -3, 1, 6, 1, k); b(3, 6, -3, 2.2, 1, 1, k);
+      b(-3.5, 6, -2.5, 7, 5, 5, k, 'h'); b(-3.5, 11, -1, 2, 2, 2, k, 'h'); b(1.5, 11, -1, 2, 2, 2, k, 'h');
+      b(-3, 11, 1, 1, 1, 0.2, '#f2a5b5', 'h'); b(2, 11, 1, 1, 1, 0.2, '#f2a5b5', 'h');
+      eyes(8.2, 2.5, '#f2d14b', 1.6, 1.2); b(-0.5, 7.2, 2.5, 1, 0.6, 0.2, '#f2a5b5', 'h'); break; }
+    case 'piri': { const y = '#f7d64a', o = '#f08a24';
+      legs(o); b(-3.5, 0, -2.5, 7, 6, 5, y); b(-4.5, 1, -1.5, 1, 3.5, 3, '#e6bf2e', 'aL'); b(3.5, 1, -1.5, 1, 3.5, 3, '#e6bf2e', 'aR');
+      b(-3.6, 5.4, -2.6, 7.2, 1, 5.2, A);
+      b(-3, 6.4, -2.5, 6, 5, 5, y, 'h'); b(-1, 7.6, 2.5, 2, 1, 1.4, o, 'h');
+      b(-0.5, 11.4, -0.5, 1, 1.6, 1, '#ffb02e', 'h'); b(0.4, 12.6, -0.5, 1, 1.4, 1, '#ffb02e', 'h'); b(-0.6, 13.6, -0.5, 1.4, 0.8, 1, '#ffb02e', 'h'); b(0.2, 14.3, -0.5, 1, 1.2, 1, '#ffb02e', 'h');
+      eyes(9, 2.5); break; }
+    case 'mochi': { const w = '#f6f0ea';
+      b(-4, 0, -3, 8, 5, 6, w); b(-3.5, 5, -2.5, 7, 2, 5, w); b(-4.05, 0.6, -3.05, 8.1, 0.8, 6.1, A);
+      b(-5, 1.5, -1, 1, 2, 2, w, 'aL'); b(4, 1.5, -1, 1, 2, 2, w, 'aR');
+      b(-1.5, 7, -1, 3, 2.5, 2, '#e5432f', 'h'); b(-0.8, 8, 1, 0.4, 0.4, 0.1, '#f7d64a', 'h'); b(0.5, 7.6, 1, 0.4, 0.4, 0.1, '#f7d64a', 'h');
+      b(-1.5, 9.5, -1, 3, 0.7, 2, '#5bb05b', 'h');
+      eyes(3.6, 3); b(-3.4, 2.6, 3, 1.2, 0.6, 0.2, '#f2a5b5'); b(2.2, 2.6, 3, 1.2, 0.6, 0.2, '#f2a5b5'); break; }
+    case 'bolt': { const gr = '#8a9aa8', tl = '#6fa8a0';
+      legs(gr); b(-3, 0, -2, 6, 6, 4, tl); b(-1.5, 1.5, 2, 3, 2.5, 0.3, '#f08a24'); b(-0.5, 2.3, 2.3, 1, 1, 0.2, A);
+      arms(gr, 1.2); b(-1, 6, -1, 2, 0.6, 2, gr);
+      b(-3.5, 6.6, -2.5, 7, 5, 5, '#8fc0b8', 'h'); b(-2.8, 7.6, 2.5, 5.6, 2.6, 0.3, INK, 'h');
+      eyes(8.4, 2.8, '#7fe3f0'); b(-0.25, 11.6, -0.25, 0.5, 2, 0.5, gr, 'h');
+      b(-0.75, 13.6, -0.75, 1.5, 1.5, 1.5, (Math.floor(st.t / 500) % 2) ? A : '#4a4560', 'h'); break; }
+    case 'shino': { const br = '#8d6544', dk = '#4a3426', lt = '#e8d2b0';
+      legs(dk); b(-3, 0, -2, 6, 6, 4, br); b(-2, 0.5, 2, 4, 4.5, 0.3, lt); arms(dk); b(-3.1, 5.2, -2.1, 6.2, 0.9, 4.2, A);
+      b(3, 0, -3.5, 2, 4, 2, br); b(3, 1.6, -3.6, 2.05, 0.8, 2.2, dk);
+      b(-3.5, 6, -2.5, 7, 5, 5, br, 'h'); b(-3.5, 11, -1, 1.8, 1.5, 1.5, dk, 'h'); b(1.7, 11, -1, 1.8, 1.5, 1.5, dk, 'h');
+      b(-1, 11, -0.5, 2, 0.6, 1.5, '#5bb05b', 'h'); b(-3, 7.6, 2.5, 6, 1.8, 0.3, dk, 'h');
+      b(-1.2, 6.3, 2.5, 2.4, 1.2, 0.3, lt, 'h'); b(-0.5, 7, 2.8, 1, 0.5, 0.2, INK, 'h');
+      eyes(8.1, 2.8, '#f4ebd9', 1.5, 0.9); break; }
+    case 'obake': { const w = '#eef0f7';
+      b(-3.5, 0, -2.5, 7, 7, 5, w, 'h'); b(-3, 7, -2.5, 6, 3, 5, w, 'h'); b(-2, 10, -1.5, 4, 1, 3, w, 'h');
+      b(-3.5, -1, -2.5, 1.5, 1, 5, w); b(-0.75, -1, -2.5, 1.5, 1, 5, w); b(2, -1, -2.5, 1.5, 1, 5, w);
+      b(-4.5, 3, -1, 1, 2, 2, w, 'aL'); b(3.5, 3, -1, 1, 2, 2, w, 'aR');
+      b(-0.5, 1.2, 2.5, 1, 3, 0.3, A); eyes(6.5, 2.5, INK, 1.4, 1.1); b(-0.5, 5, 2.5, 1, 0.6, 0.2, '#f2a5b5', 'h'); break; }
+    case 'pen': { const nv = '#2e3a5c';
+      legs('#f08a24'); b(-3.5, 0, -2.5, 7, 6, 5, nv); b(-2.5, 0.5, 2.5, 5, 5, 0.3, '#f4ebd9');
+      b(-4.5, 1.5, -1.5, 1, 4, 3, nv, 'aL'); b(3.5, 1.5, -1.5, 1, 4, 3, nv, 'aR'); b(-3.6, 5.4, -2.6, 7.2, 1, 5.2, A);
+      b(-3, 6.4, -2.5, 6, 5, 5, nv, 'h'); b(-2.2, 6.8, 2.5, 4.4, 3.2, 0.3, '#f4ebd9', 'h'); b(-0.75, 7.2, 2.6, 1.5, 0.8, 1, '#f08a24', 'h');
+      eyes(8.6, 2.8); break; }
+    case 'kero': { const gn = '#6cbf5b', lt = '#d8ef9a';
+      legs(gn); b(-3.5, 0, -2.5, 7, 5.5, 5, gn); b(-2.5, 0.5, 2.5, 5, 4, 0.3, lt); arms(gn); b(-3.6, 5, -2.6, 7.2, 0.9, 5.2, A);
+      b(-4, 5.9, -2.5, 8, 4, 5, gn, 'h'); b(-3.8, 9.9, -1, 2.6, 2.2, 2.4, gn, 'h'); b(1.2, 9.9, -1, 2.6, 2.2, 2.4, gn, 'h');
+      b(-3.3, 10.4, 1.4, 1.6, 1.4, 0.2, '#f4ebd9', 'h'); b(1.7, 10.4, 1.4, 1.6, 1.4, 0.2, '#f4ebd9', 'h');
+      if (st.sleepy) { b(-3.3, 10.8, 1.6, 1.6, 0.35, 0.2, INK, 'e'); b(1.7, 10.8, 1.6, 1.6, 0.35, 0.2, INK, 'e'); }
+      else { b(-2.8, 10.7, 1.6, 0.8, 0.9, 0.2, INK, 'e'); b(2.2, 10.7, 1.6, 0.8, 0.9, 0.2, INK, 'e'); }
+      b(-2, 7, 2.5, 4, 0.4, 0.2, '#3d7a35', 'h'); b(-3.4, 7.6, 2.5, 1, 0.6, 0.2, '#f2a5b5', 'h'); b(2.4, 7.6, 2.5, 1, 0.6, 0.2, '#f2a5b5', 'h'); break; }
+    default: { const sh = A;
+      legs('#2b2b3a'); b(-3, 0, -2, 6, 6, 4, sh); arms(sh);
+      b(-3, 6, -2.5, 6, 6, 5, st.skin, 'h'); b(-3.05, 10, -2.55, 6.1, 2, 5.1, st.hair, 'h'); b(-3.05, 6.5, -2.55, 6.1, 4, 1, st.hair, 'h');
+      b(-3.05, 8, -2.55, 0.8, 2.5, 4, st.hair, 'h'); b(2.25, 8.5, -2.55, 0.8, 2, 4, st.hair, 'h');
+      eyes(8.5, 2.5); }
+  }
+  if (st.boss) { let top = 0; for (const q of B) if (q[7] === 'h') top = Math.max(top, q[1] + q[4]);
+    b(-2, top, -1, 4, 1, 2, '#f2b33d', 'h'); b(-2, top + 1, -1, 1, 1, 2, '#f2b33d', 'h'); b(-0.5, top + 1, -1, 1, 1.4, 2, '#f2b33d', 'h'); b(1, top + 1, -1, 1, 1, 2, '#f2b33d', 'h'); }
+  // 動き: 頭を落とす・目線・打鍵・歩き・浮く
+  return B.map(q => { q = q.slice(); const tag = q[7];
+    if (tag === 'h' || tag === 'e') q[1] -= st.drop;
+    if (tag === 'e') q[0] += st.look * 0.5;
+    if (tag === 'aL') q[1] -= st.tap; if (tag === 'aR') q[1] -= 1 - st.tap;
+    if (tag === 'lL') q[4] += st.step; if (tag === 'lR') q[4] += 1 - st.step;
+    q[1] += st.float + st.bob; return q; });
+}
+function deskBoxes(on, t) {
+  const scr = on ? (Math.floor(t / 300) % 2 ? '#7fd3e8' : '#69c0d8') : '#2e3546';
+  const B = [[-10, -1.3, 3, 20, 1.3, 6, '#9a6b45'], [-9.5, -7, 3.5, 1.2, 5.7, 1.2, '#6e4a2f'], [8.3, -7, 3.5, 1.2, 5.7, 1.2, '#6e4a2f'],
+    [-9.5, -7, 7.3, 1.2, 5.7, 1.2, '#6e4a2f'], [8.3, -7, 7.3, 1.2, 5.7, 1.2, '#6e4a2f'],
+    [-4.5, 0, 4, 6, 0.4, 1.8, '#e9e6f0'], [6, 0, 5.5, 1, 1.2, 1, '#1f1d2b'], [3.5, 1.2, 5.5, 6, 4.6, 0.8, '#1f1d2b'], [3.9, 1.6, 6.3, 5.2, 3.8, 0.1, scr]];
+  if (on) for (let i = 0; i < 3; i++) B.push([4.3, 4.6 - i * 1.1, 6.41, 1 + ((Math.floor(t / 200) + i * 5) % 12) * 0.3, 0.4, 0.05, INK]);
+  return B;
+}
+function shade(hex, k) { const n = parseInt(hex.slice(1), 16); const f = v => Math.max(0, Math.min(255, Math.round(v * k)));
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; }
+// ドット: 正面から投影（奥から順に）
+function drawDot(B, ax, base, s) {
+  for (const q of B.slice().sort((a, b) => (a[2] + a[5]) - (b[2] + b[5])))
+    g.fillStyle = q[6], g.fillRect(Math.round(ax + q[0] * s), Math.round(base - (q[1] + q[4]) * s), Math.max(1, Math.round(q[3] * s)), Math.max(1, Math.round(q[4] * s)));
+}
+// 3D: 回して少し上から見る（面ごとに陰。箱の奥行きの順で描く）
+function draw3D(sets, ax, base, s) {
+  const faces = [];
+  for (const { B, yaw } of sets) {
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    const P = (x, y, z) => { const xr = x * c + z * sn, zr = -x * sn + z * c; return [ax + xr * s, base - y * s * 0.92 + zr * s * 0.42, zr]; };
+    for (const [x, y, z, w, h, d, col] of B) {
+      const X = [x, x + w], Y = [y, y + h], Z = [z, z + d];
+      const v = (i, j, k) => P(X[i], Y[j], Z[k]);
+      const zc = (-(x + w / 2) * sn + (z + d / 2) * c);
+      const list = [[[v(0, 1, 0), v(1, 1, 0), v(1, 1, 1), v(0, 1, 1)], 1.18]];
+      const sides = [[[0, 0, 1], [v(0, 0, 1), v(1, 0, 1), v(1, 1, 1), v(0, 1, 1)]], [[0, 0, -1], [v(0, 0, 0), v(1, 0, 0), v(1, 1, 0), v(0, 1, 0)]],
+        [[1, 0, 0], [v(1, 0, 0), v(1, 0, 1), v(1, 1, 1), v(1, 1, 0)]], [[-1, 0, 0], [v(0, 0, 0), v(0, 0, 1), v(0, 1, 1), v(0, 1, 0)]]];
+      for (const [[nx, , nz], pts] of sides) { const nzr = -nx * sn + nz * c, nxr = nx * c + nz * sn; if (nzr > 0.02) list.push([pts, 0.72 + 0.28 * nzr - 0.12 * nxr]); }
+      faces.push({ zc, yc: y + h / 2, col, list });
+    }
+  }
+  faces.sort((a, b) => a.zc - b.zc || a.yc - b.yc);
+  g.lineJoin = 'round';
+  for (const f of faces) for (const [pts, k] of f.list) {
+    g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < 4; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath();
+    g.fillStyle = shade(f.col, k); g.fill(); g.strokeStyle = 'rgba(18,15,25,.35)'; g.lineWidth = 0.6; g.stroke();
+  }
+}
+function person(a, t, seated) {
+  const p = a.p, h = hash(p.id);
+  const walking = Math.hypot(a.tx - a.x, a.ty - a.y) > 2;
+  const mood = walking ? 'walk' : p.mood;
+  const sleepy = mood === 'sleep' || mood === 'limit';
+  const s = S, cid = charOf(p);
+  const jk = a.jumpAt ? (t - a.jumpAt) / 600 : 2, jump = jk < 1 ? Math.sin(Math.PI * jk) * 7 * s : 0;
+  const talking = a.talk && t < a.talk.until;
+  const base = a.y + s - jump - (talking && Math.floor(t / 140) % 2 ? s * 0.4 : 0) + (mood === 'sleep' ? Math.sin(t / 700) * s * 0.4 : 0);
+  const waving = a.waveUntil && t < a.waveUntil, stretching = a.stretchUntil && t < a.stretchUntil;
+  const st = { t, walk: walking, step: Math.floor(t / 120) % 2, bob: walking ? (Math.floor(t / 120) % 2) * 0.6 : 0,
+    tap: mood === 'work' ? Math.floor(t / 110 + h) % 2 : 0, drop: sleepy ? 2.5 : 0,
+    look: mood === 'wait' ? (Math.floor(t / 900 + h) % 3) - 1 : 0, sleepy, accent: MODEL_COL(p.model),
+    float: cid === 'obake' ? Math.sin(t / 400 + h) * 0.6 : 0, boss: p.role === 'boss',
+    hair: HAIR[h % HAIR.length], skin: SKIN[(h >> 3) % SKIN.length] };
+  const im = IMGS[cid];
+  const B = im ? [] : build(cid, st);
+  if (waving || stretching) for (const q of B) {  // 腕を上げる（伸び = 両手・手を振る = 右手を左右に）
+    if (q[7] === 'aR' || (stretching && q[7] === 'aL')) { q[1] += 4.5; if (waving && q[7] === 'aR') q[0] += Math.sin(t / 90) * 0.8; }
+  }
+  let top = 0; for (const q of B) top = Math.max(top, q[1] + q[4]);
+  if (im) {  // 画像: 高さ 15 ドットに合わせ、縦横比はそのまま。打鍵で小さく弾む・寝ると傾く
+    const hh = 15 * s, ww = im.naturalHeight ? hh * im.naturalWidth / im.naturalHeight : hh;
+    const dy = (st.tap ? -s * 0.5 : 0) + st.bob * s + st.float * s;
+    top = 15 + (st.boss ? 2 : 0);
+    st.drawImg = () => {
+      g.save(); g.imageSmoothingEnabled = CFG.view === '3d'; g.translate(a.x, base + dy);
+      if (sleepy) g.rotate(-0.25); else if (waving) g.rotate(Math.sin(t / 90) * 0.15); else if (stretching) g.scale(1, 1.08);
+      if (walking && a.tx < a.x) g.scale(-1, 1);
+      if (im.complete && im.naturalWidth) g.drawImage(im, -ww / 2, -hh, ww, hh);
+      g.restore();
+      if (st.boss) { px(a.x - 2 * s, base - hh - 2 * s + dy, 4 * s, s, '#f2b33d'); px(a.x - 2 * s, base - hh - 3 * s + dy, s, s, '#f2b33d'); px(a.x - 0.5 * s, base - hh - 3.4 * s + dy, s, 1.4 * s, '#f2b33d'); px(a.x + s, base - hh - 3 * s + dy, s, s, '#f2b33d'); }
+    };
+  }
+  if (CFG.view === '3d') {
+    const yaw = walking ? (a.tx > a.x ? 1.1 : a.tx < a.x ? -1.1 : 0.45) : 0.45 + Math.sin(t / 1800 + h) * 0.18;
+    const sets = [];
+    if (!walking) sets.push({ B: [[-5, -4, -4, 10, 4, 7, '#5b5470']], yaw: 0.45 });
+    sets.push({ B, yaw });
+    if (st.drawImg) { draw3D(sets, a.x, base, s); st.drawImg(); if (seated) draw3D([{ B: deskBoxes(p.mood === 'work', t), yaw: 0.45 }], a.x, base, s); }
+    else { if (seated) sets.push({ B: deskBoxes(p.mood === 'work', t), yaw: 0.45 }); draw3D(sets, a.x, base, s); }
+  } else {
+    if (!walking) px(a.x - 5 * s, base - 6 * s, 10 * s, 8 * s, '#5b5470');
+    if (st.drawImg) st.drawImg(); else drawDot(B, a.x, base, s);
+    if (seated) desk(a.home.x, a.home.y, p.mood === 'work', t);
+  }
+  const hy = base - top * s;
+  g.font = '12px sans-serif'; const nm = clip(p.label, 110);
+  const tw = g.measureText(nm).width, ny = CFG.view === '3d' ? a.y + 44 : a.y + 38;
+  px(a.x - tw / 2 - 4, ny, tw + 8, 16, '#1f1d2b');
+  g.fillStyle = st.accent; g.fillText(nm, a.x - tw / 2, ny + 12);
+  if (a.emote && t < a.emote.until) { g.font = 'bold 16px sans-serif'; g.fillText(a.emote.ch, a.x + 10, hy - 24 - Math.sin((t - a.emote.at) / 200) * 3); }
+  if (talking) bubble(a.x, hy - 6, a.talk.text, '#fff6c8', 190);
+  else if (mood === 'sleep') zzz(a.x + 12, hy - 2, t);
+  else if (mood === 'limit') bubble(a.x, hy - 6, '🍙 上限で休み', '#f2a5b5');
+  else if (!walking && p.say) bubble(a.x, hy - 6, p.say + (mood === 'wait' ? '…' : ''), mood === 'work' ? '#f4ebd9' : '#d8d3e3');
+  rects.push({ x: a.x - 26, y: hy - 26, w: 52, h: ny + 16 - (hy - 26), p });
+}
+function zzz(x, y, t) { g.font = 'bold 12px sans-serif'; g.fillStyle = '#c9c3d6'; const k = (t / 600) % 3; for (let i = 0; i < 3; i++) if (i <= k) g.fillText('z', x + i * 7, y - i * 8); }
+function bubble(x, y, text, col, max = 120) {
+  g.font = '11px sans-serif'; const t = clip(text, max), w = g.measureText(t).width + 12;
+  px(x - w / 2, y - 22, w, 17, col); px(x - 3, y - 5, 6, 4, col);
+  g.fillStyle = '#1f1d2b'; g.fillText(t, x - w / 2 + 6, y - 9);
+}
+function clip(s, w) { s = String(s || ''); if (g.measureText(s).width <= w) return s; while (s && g.measureText(s + '…').width > w) s = s.slice(0, -1); return s + '…'; }
+
+function frame(t) {
+  rects = [];
+  floor();
+  for (const isl of islands) island(isl, t);
+  for (const [id, a] of actors) {
+    idleLife(a, t);
+    const tgt = a.errand ? a.errand.pt : a.home; a.tx = tgt.x; a.ty = tgt.y;
+    const dx = a.tx - a.x, dy = a.ty - a.y, d = Math.hypot(dx, dy), sp = 2.2;
+    if (d > sp) { a.x += dx / d * sp; a.y += dy / d * sp; } else { a.x = a.tx; a.y = a.ty; if (a.leaving) { actors.delete(id); continue; } }
+  }
+  const list = [...actors.values()].sort((a, b) => a.y - b.y);
+  for (const a of list) person(a, t, !a.leaving && !a.errand && Math.hypot(a.tx - a.x, a.ty - a.y) < 2);
+  typing(t);
+  if (!data.people.length) {
+    g.font = '16px sans-serif'; g.fillStyle = '#c9c3d6';
+    g.fillText('いまは誰も来ていません（30 分以内に動いた Claude がいない）', 60, TOP + 60);
+  }
+  requestAnimationFrame(frame);
+}
+cv.addEventListener('mousemove', e => {
+  const r = rects.find(r => e.clientX >= r.x && e.clientX <= r.x + r.w && e.clientY >= r.y && e.clientY <= r.y + r.h);
+  if (!r) { tip.style.display = 'none'; return; }
+  const p = r.p, idle = p.idle < 90 ? 'いま動いている' : `${Math.round(p.idle / 60)} 分前に動いた`;
+  tip.innerHTML = `<b>${esc(p.label)}</b><br>${esc(p.model)} ・ effort ${esc(p.effort || '—')}<br>${idle}<br>最後: ${esc(p.tool || '—')} ${esc(p.detail || '')}`;
+  tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, W - 330) + 'px'; tip.style.top = (e.clientY + 14) + 'px';
+});
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ---- 表示の切り替え（覚える・V キーでも） ----
+let mode = localStorage.getItem('officeMode') || 'office';
+function setMode(m) {
+  mode = m; localStorage.setItem('officeMode', m);
+  document.body.classList.toggle('text', m === 'text');
+  document.getElementById('t-office').classList.toggle('on', m === 'office');
+  document.getElementById('t-text').classList.toggle('on', m === 'text');
+  if (m === 'text') pollText();
+}
+document.getElementById('t-office').onclick = () => setMode('office');
+document.getElementById('t-text').onclick = () => setMode('text');
+addEventListener('keydown', e => { if (e.key === 'v' || e.key === 'V' || e.key === 'Tab') { e.preventDefault(); setMode(mode === 'office' ? 'text' : 'office'); } });
+const ANSI = { '1': 'font-weight:bold', '7': 'background:#e6e1ef;color:#15131c', '31': 'color:#ff6b5e', '32': 'color:#7fdc8a', '33': 'color:#f2b33d',
+  '35': 'color:#e08cf0', '36': 'color:#6fd3e8', '90': 'color:#8a849c' };
+function ansiHtml(t) {
+  let out = '', open = 0;
+  for (const part of t.split(/(\x1b\[[0-9;]*m)/)) {
+    const m = part.match(/^\x1b\[([0-9;]*)m$/);
+    if (!m) { out += esc(part); continue; }
+    const codes = m[1].split(';').filter(c => c && c !== '0');
+    if (!codes.length) { out += '</span>'.repeat(open); open = 0; continue; }
+    out += `<span style="${codes.map(c => ANSI[c] || '').join(';')}">`; open++;
+  }
+  return out + '</span>'.repeat(open);
+}
+async function pollText() {
+  if (mode !== 'text') return;
+  try { const el = document.getElementById('text'), cw = (g.font = '13px Menlo, monospace', g.measureText('M').width || 7.8);
+  const r = await fetch('/panel.txt?cols=' + Math.floor((el.clientWidth - 30) / cw), { cache: 'no-store' }); document.getElementById('text').innerHTML = ansiHtml(await r.text()); }
+  catch (e) { document.getElementById('text').textContent = 'つながらない（panel.py office が止まった？）'; }
+}
+setInterval(pollText, 2000);
+setMode(mode);
+
+// ---- キャラの設定 ----
+const cp = document.getElementById('cpanel');
+document.getElementById('t-chars').onclick = () => cp.classList.toggle('open');
+const fill = (sel, auto) => { sel.innerHTML = (auto ? '<option value="auto">おまかせ（名前でばらばら）</option>' : '') + CHARS.map(c => `<option value="${c.id}">${c.name}</option>`).join(''); };
+const sb = document.getElementById('sel-boss'), so = document.getElementById('sel-others');
+fill(sb, false); fill(so, true);
+function syncCfg() { sb.value = CFG.boss; so.value = CFG.others; cp.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === CFG.view)); }
+sb.onchange = () => { CFG.boss = sb.value; saveCfg(); }; so.onchange = () => { CFG.others = so.value; saveCfg(); };
+cp.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { CFG.view = b.dataset.view; saveCfg(); syncCfg(); });
+document.getElementById('clr-per').onclick = () => { CFG.per = {}; saveCfg(); };
+function hit(e) { return rects.find(r => e.clientX >= r.x && e.clientX <= r.x + r.w && e.clientY >= r.y && e.clientY <= r.y + r.h); }
+cv.addEventListener('click', e => { const r = hit(e); if (!r) return; if (e.shiftKey) return outfit(r); askOne(r.p); });
+cv.addEventListener('contextmenu', e => { const r = hit(e); if (!r) return; e.preventDefault(); outfit(r); });
+function outfit(r) {
+  const cur = charOf(r.p), i = CHARS.findIndex(c => c.id === cur);
+  CFG.per[r.p.label] = CHARS[(i + 1) % CHARS.length].id; saveCfg();
+  const a = actors.get(r.p.id); if (a) { a.jumpAt = performance.now(); emote(a, '✨'); } sfx('pop');
+}
+syncCfg();
+
+// ---- 音（WebAudio で合成。素材なし）と読み上げ（ブラウザの speechSynthesis） ----
+const SND = Object.assign({ sfx: false, voice: false }, JSON.parse(localStorage.getItem('officeSound') || '{}'));
+let AC = null;
+function ac() { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); return AC; }
+function tone(f, at, dur, type = 'square', vol = 0.05, slide = 0) {
+  const c = ac(), o = c.createOscillator(), v = c.createGain(), t0 = c.currentTime + at;
+  o.type = type; o.frequency.setValueAtTime(f, t0); if (slide) o.frequency.exponentialRampToValueAtTime(f * slide, t0 + dur);
+  v.gain.setValueAtTime(vol, t0); v.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(v).connect(c.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function sfx(name, pitch = 1) {
+  if (!SND.sfx) return;
+  try {
+    if (name === 'door') { tone(660, 0, 0.18, 'sine', 0.08); tone(880, 0.16, 0.3, 'sine', 0.08); }
+    else if (name === 'done') [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, i === 3 ? 0.4 : 0.12, 'square', 0.04));
+    else if (name === 'limit') tone(440, 0, 0.5, 'triangle', 0.07, 0.5);
+    else if (name === 'wait') { tone(784, 0, 0.1, 'sine', 0.05); tone(587, 0.11, 0.18, 'sine', 0.05); }
+    else if (name === 'bye') { tone(523, 0, 0.12, 'sine', 0.05); tone(392, 0.12, 0.2, 'sine', 0.05); }
+    else if (name === 'pop') tone(600 * pitch, 0, 0.08, 'square', 0.04, 1.8);
+    else if (name === 'blip') for (let i = 0; i < 3; i++) tone((420 + Math.random() * 160) * pitch, i * 0.07, 0.05, 'square', 0.025);
+    else if (name === 'key') tone(1800 + Math.random() * 600, 0, 0.015, 'square', 0.008);
+    else if (name === 'stuck') { tone(220, 0, 0.25, 'sawtooth', 0.04); tone(196, 0.25, 0.35, 'sawtooth', 0.04); }
+  } catch (e) {}
+}
+let lastKey = 0;
+function typing(t) {  // 動いている人がいれば、小さな打鍵の音（間引く）
+  if (!SND.sfx || t - lastKey < 160) return;
+  const n = data.people.filter(p => p.mood === 'work').length; if (!n) return;
+  if (Math.random() < Math.min(0.6, 0.15 * n)) { sfx('key'); } lastKey = t;
+}
+function say(text) {
+  if (!SND.voice || !window.speechSynthesis) return;
+  if (speechSynthesis.pending && speechSynthesis.speaking) return;  // 溜めない
+  const u = new SpeechSynthesisUtterance(text.replace(/[🍙📣✨☕💤🎉⚠️❗♪]/g, '')); u.lang = 'ja-JP'; u.rate = 1.15;
+  const v = speechSynthesis.getVoices().find(v => /ja/i.test(v.lang)); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+function setSnd() {
+  localStorage.setItem('officeSound', JSON.stringify(SND));
+  document.getElementById('t-sfx').textContent = SND.sfx ? '🔊' : '🔇'; document.getElementById('t-sfx').classList.toggle('on', SND.sfx);
+  document.getElementById('t-voice').textContent = SND.voice ? '🗣' : '🤐'; document.getElementById('t-voice').classList.toggle('on', SND.voice);
+}
+document.getElementById('t-sfx').onclick = () => { SND.sfx = !SND.sfx; setSnd(); if (SND.sfx) sfx('door'); };
+document.getElementById('t-voice').onclick = () => { SND.voice = !SND.voice; setSnd(); if (SND.voice) say('声を入れました。動きがあったらお知らせします'); };
+setSnd();
+
+// ---- 話す: 吹き出し・右下の話の欄・読み上げ ----
+function emote(a, ch, ms = 2500) { const t = performance.now(); a.emote = { ch, at: t, until: t + ms }; }
+function talk(p, text, opt = {}) {
+  const a = p && actors.get(p.id), t = performance.now();
+  if (a) { a.talk = { text, until: t + Math.max(3500, text.length * 180) }; if (opt.emote) emote(a, opt.emote); }
+  const f = document.getElementById('feed'), d = document.createElement('div');
+  d.innerHTML = `<b>${esc(p ? p.label : 'オフィス')}</b>${esc(text)}`; f.appendChild(d);
+  while (f.children.length > 5) f.firstChild.remove();
+  setTimeout(() => { d.style.opacity = 0; setTimeout(() => d.remove(), 900); }, 12000);
+  if (opt.sound !== false) sfx(opt.sound || 'blip', p ? 0.8 + (hash(p.id) % 5) / 10 : 1);
+  if (opt.speak !== false) say((p ? (p.role === 'boss' ? '' : p.label.replace(/（.*?）/g, '') + '、') : '') + text);
+}
+const ago = s => s < 60 ? `${s} 秒前` : s < 3600 ? `${Math.round(s / 60)} 分前` : `${Math.round(s / 3600)} 時間前`;
+function statusOf(p) {
+  if (p.mood === 'limit') return '使用量の上限で休んでいます。戻ったら続けます';
+  if (p.mood === 'sleep') return `${ago(p.idle)}から止まっています。${p.role === 'boss' ? 'あなたの返事を待っているかもしれません' : '終わったか、詰まっているかもしれません'}`;
+  const doing = p.say ? `${p.say}${p.detail ? '（' + p.detail + '）' : ''}` : '考え中';
+  if (p.mood === 'wait') return `${ago(p.idle)}に「${doing}」をしたあと、待っています`;
+  return `いま「${doing}」をしています`;
+}
+function askOne(p) { const a = actors.get(p.id); if (a) a.jumpAt = performance.now(); talk(p, statusOf(p), { emote: p.mood === 'work' ? '💦' : p.mood === 'sleep' ? '💤' : '♪' }); }
+function summary() {
+  const ps = data.people, n = k => ps.filter(p => p.mood === k).length;
+  const wf = data.rooms.filter(r => r.kind === 'workflow'), run = wf.filter(r => r.status === 'run');
+  let s = ps.length ? `いま ${ps.length} 人います。動いている人 ${n('work')}、待ち ${n('wait')}、止まっている人 ${n('sleep')}` : 'いまは誰もいません';
+  if (n('limit')) s += `、上限で休み ${n('limit')}`;
+  s += '。';
+  if (run.length) s += `workflow は ${run.length} 本が進行中で、${run.map(r => `「${r.title.slice(0, 18)}」${Math.round(r.frac * 100)}%`).join('、')}。`;
+  if (data.now) s += `いまの作業は ${data.now}。`;
+  return s;
+}
+document.getElementById('t-ask').onclick = () => { const b = data.people.find(p => p.role === 'boss'); talk(b, summary(), { emote: '📣' }); };
+
+// ---- 出来事を見つけて話す（前の様子と比べる） ----
+let prev = null, prevRooms = null, prevNow = null, chatAt = 0;
+function events() {
+  const now = new Map(data.people.map(p => [p.id, p])), rooms = new Map(data.rooms.map(r => [r.id, r]));
+  if (prev) {
+    for (const [id, p] of now) {
+      const o = prev.get(id), a = actors.get(id);
+      if (!o) { if (a) { a.waveUntil = performance.now() + 2500; } talk(p, `来ました（${p.model}）。${p.say ? p.say + 'から始めます' : 'よろしくお願いします'}`, { emote: '👋', sound: 'door' }); continue; }
+      if (o.mood !== p.mood) {
+        if (p.mood === 'limit') talk(p, '使用量の上限に当たったので休みます', { emote: '🍙', sound: 'limit' });
+        else if (p.mood === 'wait' && o.mood === 'work') talk(p, p.role === 'boss' ? 'ひと区切りです。返事を待っています' : '手が空きました', { emote: '☕', sound: 'wait', speak: p.role === 'boss' });
+        else if (p.mood === 'sleep') talk(p, '10 分止まっています', { emote: '💤', sound: false, speak: p.role === 'boss' });
+        else if (p.mood === 'work' && o.mood !== 'work') { if (a) a.jumpAt = performance.now(); talk(p, `再開します。${p.say || ''}`, { emote: '❗', speak: false }); }
+      }
+    }
+    for (const [id, o] of prev) if (!now.has(id)) talk(null, `${o.label} が帰りました`, { sound: 'bye', speak: false });
+    for (const [id, r] of rooms) {
+      const o = prevRooms.get(id); if (r.kind !== 'workflow') continue;
+      if (!o) { talk(null, `workflow「${r.title}」が始まりました`, { sound: 'door' }); continue; }
+      if (o.status !== r.status && r.status === 'done') {
+        talk(data.people.find(p => p.role === 'boss') || null, `workflow「${r.title}」が終わりました！`, { emote: '🎉', sound: 'done' });
+        for (const p of data.people) if (p.room === id || p.role === 'boss') { const a = actors.get(p.id); if (a) { a.jumpAt = performance.now() + Math.random() * 300; emote(a, '🎉', 3000); } }
+      } else if (o.status !== r.status && r.status === 'stuck') talk(null, `workflow「${r.title}」が止まっているようです`, { sound: 'stuck' });
+      else if (o.done.length < r.done.length) talk(null, `「${r.title.slice(0, 20)}」の段「${r.done[r.done.length - 1]}」が済みました`, { sound: 'pop', speak: false });
+    }
+    if (prevNow !== null && data.now && data.now !== prevNow) talk(data.people.find(p => p.role === 'boss') || null, `いまは「${data.now}」に取りかかっています`, { emote: '📌' });
+  }
+  prev = now; prevRooms = rooms; prevNow = data.now || '';
+  // ときどきの雑談: 動いている人が今していることを短く（声には出さない）
+  const t = performance.now();
+  if (t - chatAt > 40000 && data.people.length) {
+    chatAt = t; const w = data.people.filter(p => p.mood === 'work' && p.say);
+    if (w.length) { const p = w[Math.floor(Math.random() * w.length)]; talk(p, `${p.say}${p.detail ? '：' + p.detail : ''}`, { sound: false, speak: false }); }
+  }
+}
+
+// ---- ときどきの仕草: 伸び・コーヒーを取りに行く・あくび ----
+function idleLife(a, t) {
+  const p = a.p; if (!p || a.leaving) return;
+  if (a.errand) {
+    if (p.mood !== 'wait') { a.errand = null; return; }
+    const e = a.errand, there = Math.hypot(a.x - e.pt.x, a.y - e.pt.y) < 3;
+    if (there && !e.arrived) { e.arrived = t; emote(a, '☕', 3000); }
+    if (e.arrived && t - e.arrived > 3200) a.errand = null;
+    return;
+  }
+  if (!a.nextIdle) a.nextIdle = t + 6000 + hash(p.id) % 14000;
+  if (t < a.nextIdle) return;
+  a.nextIdle = t + 15000 + Math.random() * 25000;
+  const near = Math.hypot(a.x - a.home.x, a.y - a.home.y) < 3; if (!near) return;
+  if (p.mood === 'wait' && Math.random() < 0.5) { const c = CAFE(); a.errand = { pt: { x: c.x - 30 + Math.random() * 20, y: c.y + 6 } }; }
+  else if (p.mood === 'work') { a.stretchUntil = t + 1400; if (Math.random() < 0.3) emote(a, '♪', 1500); }
+  else if (p.mood === 'wait') { a.jumpAt = t; emote(a, '？', 1800); }
+  else if (p.mood === 'sleep') emote(a, '💤', 2000);
+}
+
+resize(); poll(); setInterval(poll, 3000); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
