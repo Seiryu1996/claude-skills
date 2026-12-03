@@ -28,7 +28,7 @@ python3 $P office <フォルダ> [--port=8790] [--no-open]  # バーチャルオ
 
 ## アカウント・プラン・使用状況
 - 読む所: 各設定の置き場（`~/.claude`・`$CLAUDE_CONFIG_DIR`・Orca の `claude-profiles/*/home`）の `.claude.json` の `oauthAccount`（プラン・枠の段）と `cachedUsageUtilization`（週の全体・週の Fable の % と戻る時刻・追加利用）。同じアカウントは 1 行にまとめる。**メールは出さない**。
-- 使用率は Claude Code が取った時の値（「N 時間前に取得」）。6 時間より古いと「古い値」、戻る時刻を過ぎた値は「—」。
+- 使用率は**ライブ**: ステータス行が数秒ごとに受ける `rate_limits` を `statusline-tee.sh` が `~/.claude/strategy/dev-panel/live/<置き場の sha1 先頭 12>.json` に写し、元のステータス行（`<置き場>/dev-panel-statusline.orig`）へそのまま渡す。入れるのは `python3 $P live`（各置き場の `settings.json` の `statusLine` を替える）。パネルは 60 秒ごとに設定を見て、Orca などに戻されていたら自分で入れ直し注意に出す。ライブにない枠（週の Fable など）は `.claude.json` の `cachedUsageUtilization` の値を「N 時間前の値」と添えて残す。ライブの写しがなければ前の通り（6 時間より古いと「古い値」、戻る時刻を過ぎた値は「—」）。
 - 今日の使用量: 会話の記録（`projects/**/*.jsonl`・サブエージェント込み）の `usage` をモデルごとに足す。advisor の Fable は `iterations` の `advisor_message` から数える。≈$ は `additionalModelCostsCache` の値段で直した目安（定額プランの請求ではない）。記録は追記分だけ読む。
 
 ## GitHub と Linear の切り替え

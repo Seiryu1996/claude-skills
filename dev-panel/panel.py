@@ -26,7 +26,7 @@ WAIT_LABELS = set((os.environ.get("PANEL_WAIT_LABELS") or "ユーザー確認待
 EFFORTS = "low|medium|high|xhigh|max"
 
 ARGS = sys.argv[1:]
-CMD = ARGS[0] if ARGS and ARGS[0] in ("open", "say", "office") else "watch"
+CMD = ARGS[0] if ARGS and ARGS[0] in ("open", "say", "office", "live") else "watch"
 if CMD != "watch":
     ARGS = ARGS[1:]
 FLAGS = {a for a in ARGS if a.startswith("--")}
@@ -61,6 +61,7 @@ def wid(s):
 
 
 def cut(s, n):
+    s = " ".join(str(s).split()) if "\n" in str(s) else s  # 改行は枠を崩すので 1 行に
     if wid(s) <= n:
         return s
     out, k = "", 0
@@ -110,6 +111,37 @@ if CMD == "open":
 if CMD == "say":
     json.dump({"text": " ".join(REST), "at": datetime.now().strftime("%H:%M")}, open(state_file(), "w"), ensure_ascii=False)
     print("ok")
+    sys.exit(0)
+
+def live_install(quiet=False):
+    """各設定の置き場のステータス行を statusline-tee.sh 経由にする（元は dev-panel-statusline.orig に控える）。替えた数を返す。"""
+    tee = 'sh "$HOME/.claude/skills/dev-panel/statusline-tee.sh"'
+    n = 0
+    for d in [os.path.expanduser("~/.claude")] + glob.glob(os.path.expanduser("~/Library/Application Support/orca/claude-profiles/*/home")):
+        f = os.path.join(d, "settings.json")
+        try:
+            j = json.load(open(f))
+        except Exception:
+            continue
+        cmd = (j.get("statusLine") or {}).get("command", "")
+        if "statusline-tee" in cmd:
+            continue
+        if cmd:
+            open(os.path.join(d, "dev-panel-statusline.orig"), "w").write(cmd)
+        j["statusLine"] = {"type": "command", "command": tee}
+        tmp = f + ".tmp"
+        json.dump(j, open(tmp, "w"), ensure_ascii=False, indent=2)
+        os.replace(tmp, f)
+        n += 1
+        if not quiet:
+            print("替えた:", d)
+    return n
+
+
+LIVE_CHK = {"t": 0, "fixed": 0}
+
+if CMD == "live":
+    print(f"ステータス行の写しを入れた（{live_install()} か所。済みの所はそのまま）")
     sys.exit(0)
 
 
@@ -275,6 +307,28 @@ def config_dirs():
     return out
 
 
+LIVE_NAMES = {"five_hour": "5 時間", "seven_day": "週の全体", "seven_day_opus": "週の Opus", "seven_day_sonnet": "週の Sonnet",
+              "seven_day_fable": "週の Fable"}
+
+
+def live_limits(d):
+    """statusline-tee.sh が写したステータス行の rate_limits。(取った時刻, [limit…]) か None。"""
+    import hashlib
+    key = hashlib.sha1(os.path.abspath(d).encode()).hexdigest()[:12]
+    f = os.path.join(os.path.expanduser("~/.claude/strategy/dev-panel/live"), key + ".json")
+    try:
+        j = json.load(open(f))
+    except Exception:
+        return None
+    rl = (j.get("payload") or {}).get("rate_limits") or {}
+    lim = []
+    for k, v in rl.items():
+        if isinstance(v, dict) and v.get("used_percentage") is not None:
+            lim.append({"name": LIVE_NAMES.get(k, k), "pct": v["used_percentage"], "reset": v.get("resets_at"), "sev": ""})
+    lim.sort(key=lambda x: (x["name"] != "5 時間", x["name"] != "週の全体", x["name"]))
+    return (j.get("at") or os.path.getmtime(f), lim) if lim else None
+
+
 def account_of(d):
     """{name, plan, tier, mail, limits, fetched, extra, current}。読めなければ None。"""
     for f in (os.path.join(d, ".claude.json"), os.path.expanduser("~/.claude.json") if d == os.path.expanduser("~/.claude") else ""):
@@ -300,10 +354,17 @@ def account_of(d):
                 lim.append({"name": "週の全体", "pct": u["seven_day"]["utilization"], "reset": u["seven_day"].get("resets_at"), "sev": ""})
             if (u.get("five_hour") or {}).get("utilization") is not None:
                 lim.insert(0, {"name": "5 時間", "pct": u["five_hour"]["utilization"], "reset": u["five_hour"].get("resets_at"), "sev": ""})
+            fetched = (cu.get("fetchedAtMs") or 0) / 1000
+            lv = live_limits(d)  # ステータス行が数秒ごとに受けた値（statusline-tee.sh）。新しい方を使う
+            if lv and lv[0] > fetched:
+                names = {x["name"] for x in lv[1]}
+                old_at = fetched
+                lim = lv[1] + [dict(x, stale=old_at) for x in lim if x["name"] not in names]  # ライブにない枠は古い値のまま添える
+                fetched = lv[0]
             ex = u.get("extra_usage") or {}
             return {"name": "", "plan": oa.get("planDisplayName") or oa.get("organizationType") or "?",
                     "tier": (oa.get("organizationRateLimitTier") or "").replace("default_", ""), "mail": mail,
-                    "limits": lim, "fetched": (cu.get("fetchedAtMs") or 0) / 1000,
+                    "limits": lim, "fetched": fetched, "live": bool(lv and lv[0] >= fetched),
                     "extra": "追加利用 " + ("オン" if ex.get("is_enabled") else f"オフ（{ex.get('disabled_reason') or '-'}）") if ex else "",
                     "prices": j.get("additionalModelCostsCache") or {}, "current": d == os.path.abspath(CFG), "uuid": oa.get("accountUuid") or d}
     return None
@@ -406,7 +467,7 @@ def accounts():
 
 def until(iso):
     try:
-        s = datetime.fromisoformat(iso).timestamp() - time.time()
+        s = (float(iso) if isinstance(iso, (int, float)) else datetime.fromisoformat(iso).timestamp()) - time.time()
     except Exception:
         return ""
     return f"{s/86400:.1f} 日後" if s > 86400 else f"{s/3600:.0f} 時間後" if s > 3600 else f"{max(0, s)/60:.0f} 分後"
@@ -740,6 +801,12 @@ def render():
         line(c("90", "動いている作業なし"))
 
     warns = []
+    if time.time() - LIVE_CHK["t"] > 60:  # Orca などが設定を戻したら入れ直す
+        LIVE_CHK["t"] = time.time()
+        if live_install(quiet=True):
+            LIVE_CHK["fixed"] = time.time()
+    if time.time() - LIVE_CHK["fixed"] < 600:
+        warns.append("ステータス行の設定が戻されていたので、使用率の写しを入れ直した")
     for w in wfs:
         if w["finished"] is None:
             warns.append(f"作業が止まったまま（{ago(w['mtime'])}）: {w['desc']}")
@@ -768,9 +835,10 @@ def render():
                 continue
             col = "31" if x["pct"] >= 80 else "33" if x["pct"] >= 50 else "32"
             line(f"           {x['name'] + ' ' * (10 - wid(x['name']))}" + c(col, f"{x['pct']:3.0f}%  ") + bar(x["pct"] / 100, 14)
-                 + c("90", f"   戻り {until(x['reset'])}" if x["reset"] else ""))
+                 + c("90", f"   戻り {until(x['reset'])}" if x["reset"] else "")
+                 + c("90", f"（{ago(x['stale'])}の値）" if x.get("stale") else ""))
         if a["limits"]:
-            line(c("90", f"           {'古い値・' if old else ''}{ago(a['fetched'])}に取得{'　' + a['extra'] if a['extra'] else ''}"))
+            line(c("90", f"           {'古い値・' if old else ''}{'ライブ・' if a.get('live') else ''}{ago(a['fetched'])}に取得{'　' + a['extra'] if a['extra'] else ''}"))
     line()
     if tok:
         line(c("1", "今日の使用量") + c("90", "（全アカウントの合計。≈$ は API の値段に直した目安）"))
